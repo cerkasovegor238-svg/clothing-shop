@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: clothing-shop
+    runtime: python
+    plan: free
+    startCommand: "python server.py"
+    envVars:
+      - key: SELLER_USERNAME
+        value: godgiven_ceo
+      - key: ADMIN_KEY
+        generateValue: true
