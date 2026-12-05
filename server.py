@@ -10,9 +10,11 @@
 import json
 import os
 import secrets
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
+from urllib.request import Request, urlopen
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_FILE = os.path.join(BASE_DIR, "data.json")
@@ -208,8 +210,51 @@ class Handler(BaseHTTPRequestHandler):
         return self._send_json(403, {"error": "нет прав администратора"})
 
 
+# --- Telegram deep-link: бот сам отвечает кнопкой открытия Mini App ---
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+APP_URL = os.environ.get("APP_URL", "https://clothing-shop-eit4.onrender.com")
+
+
+def _tg_call(method, payload):
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/{method}"
+    req = Request(url, data=json.dumps(payload).encode("utf-8"),
+                  headers={"Content-Type": "application/json; charset=utf-8"})
+    with urlopen(req, timeout=35) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def bot_poll_loop():
+    """Ленивый polling: любой /start -> автоответ с web_app-кнопкой."""
+    offset = 0
+    while True:
+        try:
+            data = _tg_call("getUpdates", {"timeout": 25, "offset": offset})
+            for upd in data.get("result", []):
+                offset = max(offset, upd["update_id"] + 1)
+                msg = upd.get("message") or {}
+                text = (msg.get("text") or "")
+                if text.startswith("/start") and "chat" in msg:
+                    keyboard = {"inline_keyboard": [[{
+                        "text": "🛍 Открыть магазин",
+                        "web_app": {"url": APP_URL},
+                    }]]}
+                    _tg_call("sendMessage", {
+                        "chat_id": msg["chat"]["id"],
+                        "text": "Добро пожаловать! Открывай актуальный каталог 👇",
+                        "reply_markup": json.dumps(keyboard, ensure_ascii=False),
+                    })
+        except Exception as e:
+            print(f"[bot] ошибка polling: {e}")
+            time.sleep(5)
+
+
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"Сервер запущен на http://localhost:{PORT}")
     print("Админ-режим: открой index.html?admin=" + ADMIN_KEY)
+    if BOT_TOKEN:
+        threading.Thread(target=bot_poll_loop, daemon=True).start()
+        print("Telegram deep-link бот активен")
+    else:
+        print("BOT_TOKEN не задан — deep-link бот выключен")
     server.serve_forever()
