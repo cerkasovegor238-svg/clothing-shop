@@ -1,0 +1,17 @@
+[
+  {
+    "id": "d08ce286287a22b5",
+    "created_at": 1796430691,
+    "name": "Куртка зимняя",
+    "category": "Верхняя одежда",
+    "price": 5500,
+    "sizes": [
+      "S",
+      "M"
+    ],
+    "color": "Чёрный",
+    "status": "in_stock",
+    "photo_url": "https://www.google.com/imgres?q=%D0%BA%D0%BE%D1%82&imgurl=https%3A%2F%2Fupload.wikimedia.org%2Fwikipedia%2Fcommons%2F0%2F0e%2FFelis_silvestris_silvestris.jpg%3Futm_source%3Dru.wikipedia.org%26utm_campaign%3Dindex%26utm_content%3Doriginal&imgrefurl=https%3A%2F%2Fru.wikipedia.org%2Fwiki%2F%25D0%259B%25D0%25B5%25D1%2581%25D0%25BD%25D0%25BE%25D0%25B9_%25D0%25BA%25D0%25BE%25D1%2582&docid=Rm7BJO6MTjUm8M&tbnid=NEO8sL4d0dLmPM&vet=12ahUKEwjsjYyVgruYAxXXFxAIHavKDKAQnPAOegQIRBAA..i&w=1496&h=1729&hcb=2&ved=2ahUKEwjsjYyVgruYAxXXFxAIHavKDKAQnPAOegQIRBAA",
+    "description": ""
+  }
+]
