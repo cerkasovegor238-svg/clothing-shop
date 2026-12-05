@@ -236,6 +236,11 @@ def _tg_call(method, payload):
 
 # --- Автобэкап в Telegram ---
 
+def _mp_field(boundary, name, value):
+    """Поле multipart-запроса (bytes)."""
+    return f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode("utf-8")
+
+
 def send_backup_to_telegram():
     """Отправить текущие данные + фото в Telegram чат админа."""
     if not BOT_TOKEN:
@@ -252,59 +257,48 @@ def send_backup_to_telegram():
         "items": items,
     }
 
-    # 1. Отправляем JSON с товарами
-    json_payload = json.dumps(backup_data, ensure_ascii=False, indent=2).encode("utf-8")
-    boundary = f"----Boundary{secrets.token_hex(8)}"
-
-    parts = [
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"backup_{int(time.time())}.json\"\r\n",
-        "Content-Type: application/json\r\n\r\n",
-    ]
-    body_start = "\r\n".join(parts).encode("utf-8") + json_payload
-
-    # 2. Соберём фото для отправки
+    # Соберём фото для отправки (до 20 за раз)
     photos_to_send = []
     for item in items:
-        if item.get("photo_url", "").startswith("/uploads/"):
+        if str(item.get("photo_url", "")).startswith("/uploads/"):
             fname = os.path.basename(item["photo_url"])
             fpath = os.path.join(UPLOAD_DIR, fname)
             if os.path.isfile(fpath):
                 photos_to_send.append((fname, fpath))
 
-    # Отправляем JSON как документ
-    send_endpoint = "sendDocument"
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/{send_endpoint}"
-    req_data = (
-        body_start + f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat_id}\r\n"
-        + f"--{boundary}--"
-    ).encode("utf-8")
+    # 1. Отправляем JSON как документ
+    doc_name = f"backup_{int(time.time())}.json"
+    json_payload = json.dumps(backup_data, ensure_ascii=False, indent=2).encode("utf-8")
+    boundary = secrets.token_hex(16)
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"{doc_name}\"\r\n"
+            "Content-Type: application/json\r\n\r\n").encode("utf-8") + json_payload + b"\r\n"
+    body += _mp_field(boundary, "chat_id", chat_id)
+    body += f"--{boundary}--\r\n".encode("utf-8")
 
-    req = Request(url, data=req_data,
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendDocument"
+    req = Request(url, data=body,
                   headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
     with urlopen(req, timeout=60) as resp:
         result = json.loads(resp.read().decode("utf-8"))
     if not result.get("ok"):
         return {"ok": False, "error": f"sendDocument failed: {result}"}
 
-    # 3. Отправляем фото (до 20 за раз)
+    # 2. Отправляем фото (до 20 за раз)
     sent_photos = 0
     for fname, fpath in photos_to_send[:20]:
         try:
+            purl = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
+            mb = secrets.token_hex(16)
+            content_type = CONTENT_TYPES.get(os.path.splitext(fname)[1].lower(), "image/jpeg")
             with open(fpath, "rb") as pf:
                 photo_data = pf.read()
-            purl = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
-            preq = Request(purl, data=photo_data,
-                           headers={"Content-Type": CONTENT_TYPES.get(os.path.splitext(fname)[1], "image/jpeg")})
-            # sendPhoto через multipart
-            mp_boundary = f"----PBoundary{secrets.token_hex(8)}"
-            body = (
-                f"--{mp_boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat_id}\r\n"
-                + f"--{mp_boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"{fname}\"\r\n"
-                + f"Content-Type: {CONTENT_TYPES.get(os.path.splitext(fname)[1], 'image/jpeg')}\r\n\r\n"
-            ).encode("utf-8") + photo_data + f"\r\n--{mp_boundary}--".encode("utf-8")
-            ppreq = Request(purl, data=body,
-                            headers={"Content-Type": f"multipart/form-data; boundary={mp_boundary}"})
-            with urlopen(ppreq, timeout=60) as presp:
+            pbody = _mp_field(mb, "chat_id", chat_id)
+            pbody += (f"--{mb}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"{fname}\"\r\n"
+                      f"Content-Type: {content_type}\r\n\r\n").encode("utf-8") + photo_data + b"\r\n"
+            pbody += f"--{mb}--\r\n".encode("utf-8")
+            preq = Request(purl, data=pbody,
+                           headers={"Content-Type": f"multipart/form-data; boundary={mb}"})
+            with urlopen(preq, timeout=60) as presp:
                 presp.read()
             sent_photos += 1
         except Exception as e:
