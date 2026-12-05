@@ -91,6 +91,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"items": load_items()})
         elif path == "/api/config":
             self._send_json(200, {"seller_username": seller_username(), "is_admin": False})
+        elif path == "/api/bot-status":
+            # диагностика: задан ли BOT_TOKEN в окружении Render
+            self._send_json(200, {"bot_token_set": bool(BOT_TOKEN), "app_url": APP_URL})
         elif path.startswith("/uploads/"):
             fname = os.path.basename(path[len("/uploads/"):])  # только имя файла, без путевых дыр
             fpath = os.path.join(UPLOAD_DIR, fname)
