@@ -153,6 +153,7 @@
 
 <div class="header">
   <h1><span id="titleIcon">🧥</span> Наличие вещей <span class="admin-badge" id="adminBadge" style="display:none">ADMIN</span></h1>
+  <button id="backupBtn" onclick="runBackup()" title="Отправить бэкап в Telegram" style="display:none;position:absolute;right:12px;top:14px;background:var(--secondary-bg);border:none;border-radius:50%;width:36px;height:36px;font-size:17px;cursor:pointer">💾</button>
   <div class="controls">
     <input class="search-input" id="searchInput" type="text" placeholder="Поиск: название, цвет, размер…">
     <div class="chips" id="categoryChips"></div>
@@ -417,6 +418,18 @@ async function saveItem(){
   } catch(e){ toast('Сервер недоступен'); }
 }
 
+// ---- Ручной бэкап в Telegram (админ) ----
+async function runBackup(){
+  toast('Делаю бэкап…');
+  try {
+    const res = await fetch(`/api/backup-now?key=${encodeURIComponent(adminKey)}`);
+    const data = await res.json();
+    if (res.ok && data.ok) { haptic('success'); toast(`Бэкап отправлен: ${data.items_count} вещи, ${data.photos_sent} фото ✅`); }
+    else if (res.status===403) toast('Нет прав администратора');
+    else toast(data.error || 'Ошибка бэкапа');
+  } catch(e){ toast('Сервер недоступен'); }
+}
+
 async function cycleStatus(id){
   const order = ['in_stock','reserved','sold_out'];
   const it = items.find(x=>x.id===id); if(!it) return;
@@ -442,6 +455,7 @@ loadConfig();
 if (isAdmin) {
   localStorage.setItem('shop_admin_key', adminKey);
   document.getElementById('adminBadge').style.display = 'inline-block';
+  document.getElementById('backupBtn').style.display = 'block';
   document.getElementById('fabBtn').style.display = 'flex';
   if (tg && tg.MainButton) {
     tg.MainButton.setText('＋ Добавить вещь');
