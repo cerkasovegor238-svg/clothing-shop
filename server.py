@@ -21,6 +21,7 @@ DATA_FILE = os.path.join(BASE_DIR, "data.json")
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 ADMIN_KEY = os.environ.get("ADMIN_KEY", "admin123")
 PORT = int(os.environ.get("PORT", 8001))
+ADMIN_CHAT_ID = os.environ.get("ADMIN_CHAT_ID", "").strip()
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 МБ
 CONTENT_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
                  ".webp": "image/webp", ".gif": "image/gif"}
@@ -87,7 +88,14 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         query = parse_qs(parsed.query)
 
-        if path == "/api/items":
+        if path == "/api/backup-now" and self._check_admin(query):
+            # ручная команда бэкапа из админки
+            try:
+                result = send_backup_to_telegram()
+                return self._send_json(200, result)
+            except Exception as e:
+                return self._send_json(500, {"error": str(e)})
+        elif path == "/api/items":
             self._send_json(200, {"items": load_items()})
         elif path == "/api/config":
             self._send_json(200, {"seller_username": seller_username(), "is_admin": False})
@@ -226,6 +234,101 @@ def _tg_call(method, payload):
         return json.loads(resp.read().decode("utf-8"))
 
 
+# --- Автобэкап в Telegram ---
+
+def send_backup_to_telegram():
+    """Отправить текущие данные + фото в Telegram чат админа."""
+    if not BOT_TOKEN:
+        return {"ok": False, "error": "BOT_TOKEN не задан"}
+    chat_id = ADMIN_CHAT_ID
+    if not chat_id:
+        return {"ok": False, "error": "ADMIN_CHAT_ID не задан — напиши боту /start чтобы узнать свой ID"}
+
+    items = load_items()
+    backup_data = {
+        "backup_time": int(time.time()),
+        "items_count": len(items),
+        "seller_username": seller_username(),
+        "items": items,
+    }
+
+    # 1. Отправляем JSON с товарами
+    json_payload = json.dumps(backup_data, ensure_ascii=False, indent=2).encode("utf-8")
+    boundary = f"----Boundary{secrets.token_hex(8)}"
+
+    parts = [
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"backup_{int(time.time())}.json\"\r\n",
+        "Content-Type: application/json\r\n\r\n",
+    ]
+    body_start = "\r\n".join(parts).encode("utf-8") + json_payload
+
+    # 2. Соберём фото для отправки
+    photos_to_send = []
+    for item in items:
+        if item.get("photo_url", "").startswith("/uploads/"):
+            fname = os.path.basename(item["photo_url"])
+            fpath = os.path.join(UPLOAD_DIR, fname)
+            if os.path.isfile(fpath):
+                photos_to_send.append((fname, fpath))
+
+    # Отправляем JSON как документ
+    send_endpoint = "sendDocument"
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/{send_endpoint}"
+    req_data = (
+        body_start + f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat_id}\r\n"
+        + f"--{boundary}--"
+    ).encode("utf-8")
+
+    req = Request(url, data=req_data,
+                  headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    with urlopen(req, timeout=60) as resp:
+        result = json.loads(resp.read().decode("utf-8"))
+    if not result.get("ok"):
+        return {"ok": False, "error": f"sendDocument failed: {result}"}
+
+    # 3. Отправляем фото (до 20 за раз)
+    sent_photos = 0
+    for fname, fpath in photos_to_send[:20]:
+        try:
+            with open(fpath, "rb") as pf:
+                photo_data = pf.read()
+            purl = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
+            preq = Request(purl, data=photo_data,
+                           headers={"Content-Type": CONTENT_TYPES.get(os.path.splitext(fname)[1], "image/jpeg")})
+            # sendPhoto через multipart
+            mp_boundary = f"----PBoundary{secrets.token_hex(8)}"
+            body = (
+                f"--{mp_boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat_id}\r\n"
+                + f"--{mp_boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"{fname}\"\r\n"
+                + f"Content-Type: {CONTENT_TYPES.get(os.path.splitext(fname)[1], 'image/jpeg')}\r\n\r\n"
+            ).encode("utf-8") + photo_data + f"\r\n--{mp_boundary}--".encode("utf-8")
+            ppreq = Request(purl, data=body,
+                            headers={"Content-Type": f"multipart/form-data; boundary={mp_boundary}"})
+            with urlopen(ppreq, timeout=60) as presp:
+                presp.read()
+            sent_photos += 1
+        except Exception as e:
+            print(f"[backup] фото {fname} не отправлено: {e}")
+
+    return {
+        "ok": True,
+        "items_count": len(items),
+        "photos_sent": sent_photos,
+        "chat_id": chat_id,
+    }
+
+
+def auto_backup_loop():
+    """Каждые 24 часа отправляет бэкап в Telegram."""
+    while True:
+        time.sleep(86400)  # 24 часа
+        try:
+            result = send_backup_to_telegram()
+            print(f"[backup] автобэкап: {result}")
+        except Exception as e:
+            print(f"[backup] ошибка: {e}")
+
+
 def bot_poll_loop():
     """Ленивый polling: любой /start -> автоответ с web_app-кнопкой."""
     offset = 0
@@ -237,14 +340,16 @@ def bot_poll_loop():
                 msg = upd.get("message") or {}
                 text = (msg.get("text") or "")
                 if text.startswith("/start") and "chat" in msg:
+                    chat_id = msg["chat"]["id"]
                     keyboard = {"inline_keyboard": [[{
                         "text": "🛍 Открыть магазин",
                         "web_app": {"url": APP_URL},
                     }]]}
                     _tg_call("sendMessage", {
-                        "chat_id": msg["chat"]["id"],
-                        "text": "Добро пожаловать! Открывай актуальный каталог 👇",
+                        "chat_id": chat_id,
+                        "text": f"Добро пожаловать! Твой Telegram ID: `{chat_id}`\nОткрывай актуальный каталог 👇",
                         "reply_markup": json.dumps(keyboard, ensure_ascii=False),
+                        "parse_mode": "Markdown",
                     })
         except Exception as e:
             print(f"[bot] ошибка polling: {e}")
@@ -258,6 +363,11 @@ if __name__ == "__main__":
     if BOT_TOKEN:
         threading.Thread(target=bot_poll_loop, daemon=True).start()
         print("Telegram deep-link бот активен")
+        if ADMIN_CHAT_ID:
+            threading.Thread(target=auto_backup_loop, daemon=True).start()
+            print(f"Автобэкап активен → чат {ADMIN_CHAT_ID}")
+        else:
+            print("⚠️  Автобэкап выключен — задай ADMIN_CHAT_ID (напиши боту /start чтобы узнать свой chat_id)")
     else:
         print("BOT_TOKEN не задан — deep-link бот выключен")
     server.serve_forever()
