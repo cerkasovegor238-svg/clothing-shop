@@ -206,7 +206,19 @@ const tg = window.Telegram && window.Telegram.WebApp ? Telegram.WebApp : null;
 if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('secondary_bg_color'); } catch(e){} }
 
 // ---- Режим администратора: ключ из URL (?admin=КЛЮЧ) или сохранён ранее ----
-let adminKey = new URLSearchParams(location.search).get('admin') || '';
+// Ручной парсинг: символ '+' в значении НЕ заменяем на пробел (в ключах base64 он легален)
+function getUrlParam(name) {
+  const q = location.search.slice(1);
+  for (const pair of q.split('&')) {
+    if (!pair) continue;
+    const eq = pair.indexOf('=');
+    if (eq < 0) continue;
+    const k = decodeURIComponent(pair.slice(0, eq).replace(/\+/g, ' '));
+    if (k === name) return decodeURIComponent(pair.slice(eq + 1));
+  }
+  return '';
+}
+let adminKey = getUrlParam('admin');
 if (!adminKey) adminKey = localStorage.getItem('shop_admin_key') || '';
 const isAdmin = !!adminKey;
 
